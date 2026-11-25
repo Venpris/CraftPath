@@ -1,0 +1,30 @@
+## Interface: 16001
+## Title: CraftPath
+## Notes: Cheapest route to level a crafting profession by crafting and selling, priced from your Auctionator scans.
+## Version: 1.0.0
+## SavedVariables: CraftPathDB
+## OptionalDeps: Auctionator, QuestieDB
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+## AddonCompartmentFunc: CraftPath_OnAddonCompartmentClick
+## Category: Professions
+
+Init.lua
+
+Data\Meta.lua
+Data\Items.lua
+Data\Recipes_Alchemy.lua
+Data\Recipes_Blacksmithing.lua
+Data\Recipes_Cooking.lua
+Data\Recipes_Enchanting.lua
+Data\Recipes_Engineering.lua
+Data\Recipes_FirstAid.lua
+Data\Recipes_Leatherworking.lua
+Data\Recipes_Mining.lua
+Data\Recipes_Tailoring.lua
+
+Util.lua
+Database.lua
+Prices.lua
+Planner.lua
+UI.lua
+Core.lua

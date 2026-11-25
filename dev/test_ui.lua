@@ -1,0 +1,312 @@
+-- Loads the whole addon the way the client would and drives the window and event handlers.
+local stub = dofile(TOOLS_DIR .. "/wowstub.lua")
+function IsLoggedIn() return false end
+
+local ns = stub.loadAddon(ADDON_DIR, "CraftPath")
+local DB, P, UI, U = ns.DB, ns.Prices, ns.UI, ns.Util
+
+local failures = 0
+local function check(cond, msg)
+    if not cond then
+        failures = failures + 1
+        print("  FAIL: " .. msg)
+    end
+end
+local function strip(s) return (tostring(s):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+
+print("== startup")
+check(stub.registered.ADDON_LOADED ~= nil, "ADDON_LOADED registered")
+stub.fire("ADDON_LOADED", "SomethingElse")
+check(CraftPathDB == nil, "ignores other addons")
+stub.fire("ADDON_LOADED", "CraftPath")
+check(type(CraftPathDB) == "table" and CraftPathDB.opts.sellMode == "best", "saved variables initialised")
+stub.fire("PLAYER_LOGIN")
+check(ns.char ~= nil and CraftPathDB.chars["Tester-TestRealm"] == ns.char, "character record")
+check(type(SlashCmdList.CRAFTPATH) == "function" and SLASH_CRAFTPATH1 == "/craftpath", "slash command")
+check(type(CraftPath_OnAddonCompartmentClick) == "function", "compartment function")
+
+-- prices
+local sell = {}
+for id, price in ns.Data.sellPrices:gmatch("(%d+):(%d+)") do sell[tonumber(id)] = tonumber(price) end
+for id, price in pairs(sell) do
+    if id % 10 ~= 3 then stub.ah[id] = math.max(5, math.floor(price * (2 + (id % 7)) * 0.9)) end
+end
+stub.skills[197] = { 40, 75 }
+stub.skills[171] = { 120, 150 }
+
+print("== window")
+SlashCmdList.CRAFTPATH("")
+stub.runTimers()
+check(UI.IsShown(), "window opens")
+check(UI.state.skillLine == 171 or UI.state.skillLine == 197, "picked one of the character's professions: " .. tostring(UI.state.skillLine))
+local function visibleRows()
+    local n = 0
+    for _, f in ipairs(stub.frames) do
+        if f.__kind == "Button" and f.data and f.__shown then n = n + 1 end
+    end
+    return n
+end
+check(UI.state.plan ~= nil and #UI.state.plan.steps > 0, "plan built on open")
+check(visibleRows() > 0, "rows rendered")
+
+SlashCmdList.CRAFTPATH("tailoring")
+stub.runTimers()
+check(UI.state.skillLine == 197, "slash profession switch")
+check(UI.state.from == 40, "from follows current skill: " .. tostring(UI.state.from))
+print("  summary: " .. strip(CraftPathFrame and "" or "") .. tostring(#UI.state.display) .. " route rows")
+
+-- exercise every row's tooltip and click handlers on each tab
+local function exercise(tab)
+    UI.state.tab = tab
+    UI.state.offset = 0
+    UI.Render()
+    local rows = #UI.state.display
+    local seen = 0
+    for offset = 0, math.max(0, rows - 1), 5 do
+        UI.state.offset = offset
+        UI.Render()
+        for _, f in ipairs(stub.frames) do
+            if f.__kind == "Button" and f.data and f.__shown then
+                seen = seen + 1
+                f.__scripts.OnEnter(f)
+                f.__scripts.OnLeave(f)
+                f.__scripts.OnClick(f, "LeftButton")
+            end
+        end
+    end
+    print(string.format("  tab %-5s rows %d, handlers exercised %d", tab, rows, seen))
+    check(rows > 0 and seen > 0, tab .. " tab shows rows")
+end
+exercise("route")
+exercise("mats")
+exercise("sell")
+
+-- sample of what the user would read
+UI.state.tab = "route"
+UI.state.offset = 0
+UI.Render()
+for i = 1, math.min(8, #UI.state.display) do
+    local c = UI.state.display[i].cols
+    print("    " .. strip(table.concat({ c[1] or "", c[2] or "", c[3] or "", c[4] or "", c[5] or "" }, " | ")))
+end
+
+-- the clicks above may have picked recipes; start the next checks from a clean route
+local function resetChoices()
+    CraftPathDB.opts.pins = {}
+    for k in pairs(CraftPathDB.opts.exclude) do CraftPathDB.opts.exclude[k] = nil end
+    UI.state.tab = "route"
+    UI.Recalculate()
+end
+local function visible(kind)
+    local found = {}
+    for _, f in ipairs(stub.frames) do
+        if f.__kind == "Button" and f.data and f.__shown and (not kind or f.data.kind == kind) then found[#found + 1] = f end
+    end
+    return found
+end
+resetChoices()
+
+print("== options for a skill range")
+local craftRows = visible("craft")
+check(#craftRows > 0, "no craft rows to click")
+local clicked = craftRows[1]
+local clickedStep = clicked.data.step
+clicked.__scripts.OnClick(clicked, "LeftButton")
+check(UI.state.optionsFor == clickedStep, "clicking a range opens its options")
+check(#visible("back") == 1, "options view has a way back")
+local optionRows = visible("option")
+check(#optionRows > 0, "options view lists recipes")
+local currentSeen = 0
+for _, f in ipairs(optionRows) do
+    if f.data.alt.current then currentSeen = currentSeen + 1 end
+    f.__scripts.OnEnter(f)
+    f.__scripts.OnLeave(f)
+end
+print("  options shown for skill " .. clickedStep.from .. "-" .. clickedStep.to .. ": " .. #UI.state.display - 1)
+for i = 1, math.min(4, #UI.state.display) do
+    local c = UI.state.display[i].cols
+    print("    " .. strip(table.concat({ c[1] or "", c[2] or "", c[3] or "", c[4] or "", c[5] or "" }, " | ")))
+end
+-- back returns to the route without changing anything
+local back = visible("back")[1]
+back.__scripts.OnClick(back, "LeftButton")
+check(UI.state.optionsFor == nil and #visible("craft") > 0, "back returns to the route")
+check(next(CraftPathDB.opts.pins) == nil or #(CraftPathDB.opts.pins[197] or {}) == 0, "looking at options changed nothing")
+
+-- pick a different recipe for the range
+clicked = visible("craft")[1]
+clicked.__scripts.OnClick(clicked, "LeftButton")
+local choice
+for _, f in ipairs(visible("option")) do
+    if not f.data.alt.current and f.data.alt.full then choice = f break end
+end
+check(choice ~= nil, "a second option exists for the first range")
+if choice then
+    local alt = choice.data.alt
+    choice.__scripts.OnClick(choice, "LeftButton")
+    check(UI.state.optionsFor == nil, "picking returns to the route")
+    local pins = CraftPathDB.opts.pins[197]
+    check(pins and #pins == 1 and pins[1].spell == alt.r.spell and pins[1].from == alt.from and pins[1].to == alt.to, "pick stored")
+    local pinnedRow
+    for _, f in ipairs(visible("craft")) do
+        if f.data.step.pinned and f.data.step.r.spell == alt.r.spell then pinnedRow = f end
+    end
+    check(pinnedRow ~= nil, "route shows the picked recipe")
+    if pinnedRow then
+        check(pinnedRow.data.cols[2]:find("your pick", 1, true) ~= nil, "picked stretch is labelled")
+        -- its options view offers to hand the choice back
+        pinnedRow.__scripts.OnClick(pinnedRow, "LeftButton")
+        local unpin = visible("unpin")[1]
+        check(unpin ~= nil, "picked stretch offers to undo the pick")
+        if unpin then
+            unpin.__scripts.OnClick(unpin, "LeftButton")
+            check(#(CraftPathDB.opts.pins[197] or {}) == 0, "undoing the pick removes it")
+        end
+    end
+end
+-- the reset button clears picks and exclusions together
+CraftPathDB.opts.pins[197] = { { from = 50, to = 60, spell = 2393 } }
+CraftPathDB.opts.exclude[12345] = true
+local resetButton
+for _, f in ipairs(stub.frames) do
+    if f.__kind == "Button" and f.__text == "Reset my choices" then resetButton = f end
+end
+check(resetButton ~= nil, "reset button exists")
+if resetButton then
+    resetButton.__scripts.OnClick(resetButton)
+    check(next(CraftPathDB.opts.exclude) == nil and next(CraftPathDB.opts.pins) == nil, "reset clears picks and exclusions")
+end
+resetChoices()
+
+print("== exclude via right-click")
+local before = UI.state.plan.totals.net
+local target
+for _, f in ipairs(stub.frames) do
+    if f.__kind == "Button" and f.data and f.__shown and f.data.kind == "craft" then target = f break end
+end
+check(target ~= nil, "found a craft row")
+local excludedSpell = target.data.step.r.spell
+target.__scripts.OnClick(target, "RightButton")
+check(CraftPathDB.opts.exclude[excludedSpell] == true, "recipe excluded")
+for _, st in ipairs(UI.state.plan.steps) do
+    check(not (st.r and st.type == "craft" and st.r.spell == excludedSpell), "excluded recipe still used")
+end
+print("  net before " .. strip(U.Money(before)) .. " after " .. strip(U.Money(UI.state.plan.totals.net)))
+
+print("== Auctionator shopping list")
+local ok, result = P.CreateShoppingList("CraftPath: test", { { name = "Linen Cloth", qty = 40 } })
+check(ok and stub.shoppingList and stub.shoppingList.name == "CraftPath: test" and #stub.shoppingList.terms == 1, "shopping list created")
+local ok2, msg2 = P.SearchAuctionHouse({ { name = "Linen Cloth", qty = 40 } })
+check(ok2 == false and msg2:find("auction house") ~= nil, "search needs the AH open")
+
+print("== merchant scan")
+local merchant = { { id = 2320, price = 12, stack = 1, avail = -1 }, { id = 2321, price = 450, stack = 5, avail = -1 },
+    { id = 2553, price = 300, stack = 1, avail = 1 }, { id = 99999, price = 1, stack = 1, avail = -1 } }
+function GetMerchantNumItems() return #merchant end
+function GetMerchantItemID(i) return merchant[i].id end
+C_MerchantFrame = { GetItemInfo = function(i)
+    local m = merchant[i]
+    return { price = m.price, stackCount = m.stack, numAvailable = m.avail, hasExtendedCost = false }
+end }
+stub.fire("MERCHANT_SHOW")
+stub.runTimers()
+check(CraftPathDB.vendor[2320] == 12, "unlimited vendor price stored")
+check(CraftPathDB.vendor[2321] == 90, "stack price divided")
+check(CraftPathDB.vendorLtd[2553] == 300, "limited recipe price stored")
+check(CraftPathDB.vendor[99999] == nil, "irrelevant item ignored")
+check(P.VendorBuy(2320) == 12, "learned price wins")
+check(select(1, P.RecipeVendorPrice(2553, 50)) == 300, "recipe vendor price used")
+
+print("== trainer scan")
+local services = { { spell = 2385, cost = 61, skill = 12 }, { spell = 424242, cost = 5, skill = 1 } }
+function GetNumTrainerServices() return #services end
+function IsTradeskillTrainer() return true end
+C_TooltipInfo = { GetTrainerService = function(i) return { type = 1, id = services[i].spell } end }
+function GetTrainerServiceCost(i) return services[i].cost end
+function GetTrainerServiceSkillReq(i) return "Tailoring", services[i].skill, true end
+stub.fire("TRAINER_SHOW")
+stub.runTimers()
+check(CraftPathDB.trainer[2385] and CraftPathDB.trainer[2385].cost == 61 and CraftPathDB.trainer[2385].skill == 12, "trainer data stored")
+check(CraftPathDB.trainer[424242] == nil, "unknown spell ignored")
+check(DB.Get(197).bySpell[2385].learn == 12 and DB.Get(197).bySpell[2385].trainCost == 61, "trainer data applied")
+
+print("== profession window scan")
+ProfessionsFrame = CreateFrame("Frame", "ProfessionsFrame")
+local prof = DB.Get(197)
+local changedSpell, movedSpell
+C_TradeSkillUI = {
+    GetBaseProfessionInfo = function() return { professionID = 197, professionName = "Tailoring" } end,
+    IsTradeSkillLinked = function() return false end,
+    IsDataSourceChanging = function() return false end,
+    GetRecipeInfo = function(spell)
+        local r = prof.bySpell[spell]
+        if not r then return nil end
+        local grey = r.grey
+        if spell == movedSpell then grey = grey + 10 end
+        return { learned = (r.learn <= 40 and r.src:find("T", 1, true) ~= nil), maxTrivialLevel = grey }
+    end,
+    GetRecipeSchematic = function(spell)
+        local r = prof.bySpell[spell]
+        local slots = {}
+        for i, re in ipairs(r.reagents) do
+            local qty = re[2]
+            if spell == changedSpell and i == 1 then qty = qty + 3 end
+            slots[i] = { reagentType = 1, required = true, quantityRequired = qty, reagents = { { itemID = re[1] } } }
+        end
+        slots[#slots + 1] = { reagentType = 0, required = false, quantityRequired = 1, reagents = { { itemID = 1 } } }
+        return { recipeID = spell, quantityMin = r.min, quantityMax = r.max, outputItemID = r.item, reagentSlotSchematics = slots }
+    end,
+    OpenRecipe = function() end,
+    -- one recipe is currently on a 2 hour cooldown
+    GetRecipeCooldown = function(spell)
+        if spell == prof.list[90].spell then return 7200, false, 0, 0 end
+        return nil
+    end,
+}
+changedSpell, movedSpell = prof.list[30].spell, prof.list[60].spell
+local oldQty, oldGrey = prof.list[30].reagents[1][2], prof.list[60].grey
+stub.fire("TRADE_SKILL_SHOW")
+stub.runTimers()
+check(ns.professionButton ~= nil, "button added to the profession window")
+check(DB.lastScan and DB.lastScan.skillLine == 197 and DB.lastScan.learned > 0, "scan ran")
+local p2 = DB.Get(197)
+check(p2.bySpell[changedSpell].reagents[1][2] == oldQty + 3, "changed reagent picked up from the client")
+check(p2.bySpell[movedSpell].grey == oldGrey + 10, "moved threshold picked up from the client")
+check(DB.IsKnown(2385) == true or ns.char.known[2385] == true, "known recipes recorded")
+local cdSpell = prof.list[90].spell
+check(CraftPathDB.cooldown[cdSpell] == true, "recipe seen on cooldown is remembered")
+check(DB.HasCooldown(DB.Get(197).bySpell[cdSpell]) == true, "remembered cooldown is honoured")
+check(DB.HasCooldown(DB.Get(197).bySpell[18560]) == true, "Mooncloth is a cooldown recipe")
+print(string.format("  scan: learned %d, thresholds agree %d/%d, materials agree %d/%d, changed %d",
+    DB.lastScan.learned, DB.lastScan.greyMatch, DB.lastScan.greySeen, DB.lastScan.reagMatch, DB.lastScan.reagSeen, DB.lastScan.changed))
+ns.professionButton.__scripts.OnClick(ns.professionButton)
+stub.runTimers()
+
+print("== skill change follows")
+stub.skills[197] = { 47, 75 }
+UI.Show(197)
+stub.fire("SKILL_LINES_CHANGED")
+stub.runTimers()
+check(UI.state.from == 47, "from updated after skill change: " .. tostring(UI.state.from))
+
+print("== other commands")
+SlashCmdList.CRAFTPATH("status")
+SlashCmdList.CRAFTPATH("help")
+SlashCmdList.CRAFTPATH("nonsense")
+SlashCmdList.CRAFTPATH("forget")
+check(next(CraftPathDB.vendor) == nil and next(CraftPathDB.live) == nil, "forget clears learned data")
+for _, profEntry in ipairs(DB.professions) do
+    UI.Show(profEntry.id)
+    stub.runTimers()
+    check(UI.state.plan ~= nil and UI.state.plan.skillLine == profEntry.id, "plan for " .. profEntry.name)
+    for _, tab in ipairs({ "route", "mats", "sell" }) do
+        UI.state.tab = tab
+        UI.Render()
+    end
+end
+CraftPath_OnAddonCompartmentClick()
+check(not UI.IsShown(), "compartment click toggles the window closed")
+print("  chat lines printed: " .. #stub.chat)
+for i = math.max(1, #stub.chat - 5), #stub.chat do print("    " .. strip(stub.chat[i])) end
+
+print(failures == 0 and "ALL UI CHECKS PASSED" or (failures .. " CHECK(S) FAILED"))
