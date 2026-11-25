@@ -90,3 +90,8 @@ The bundled data is a snapshot. The addon corrects it from the game itself:
 - Prices: the public API of the Auctionator addon.
 
 `dev/` holds the generator for `Data/*.lua` and the offline tests; the game ignores it.
+
+## License
+
+CraftPath is released under the MIT License (see `LICENSE`). The recipe source data taken from
+WhatsTraining keeps its own MIT notice in `Data/WhatsTraining-LICENSE.txt`.
