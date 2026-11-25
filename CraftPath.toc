@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: CraftPath
 ## Notes: Cheapest route to level a crafting profession by crafting and selling, priced from your Auctionator scans.
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariables: CraftPathDB
 ## OptionalDeps: Auctionator, QuestieDB
 ## IconTexture: Interface\Icons\INV_Misc_Note_01

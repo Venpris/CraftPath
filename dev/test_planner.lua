@@ -148,6 +148,13 @@ check(noSell.totals.net >= vendorOnly.totals.net - 1, "no-sell should not be che
 check(vendorOnly.totals.net >= base.totals.net - 1, "vendor-only should not be cheaper than best")
 check(noCap.totals.net <= base.totals.net + 1, "no cap should not cost more than cap 10")
 check(noSell.totals.sales == 0, "no-sell has sales")
+-- with sales ignored a stretch never costs more than its materials (reused crafts can make it less)
+for _, st in ipairs(noSell.steps) do
+    if st.type == "craft" then
+        check(st.cost >= -1e-6 and st.cost <= st.mats + 1e-6,
+            string.format("ignore-sales stretch %d-%d costs %.1f against materials %.1f", st.from, st.to, st.cost, st.mats))
+    end
+end
 check(noLearn.totals.recipes == 0, "known-only bought recipes")
 variant("75-150", function() end, 75, 150)
 variant("min 50%", function(o) o.minChance = 50 end)
@@ -256,6 +263,21 @@ for _, st in ipairs(route.steps) do
                 lastFull = alt
             end
             if i > 1 then check(not (alt.full and not alts[i - 1].full), "partial option ranked above a full one") end
+        end
+        -- the same options ranked by plain material cost, as if nothing made sells
+        check(math.abs(st.mats - st.crafts * st.c.mat) < 1e-6, "step materials figure wrong at " .. st.from)
+        local byMats = Planner.Alternatives(route, st, "mats")
+        check(#byMats == #alts, "material ranking lists a different set of options")
+        local lastMats
+        for _, alt in ipairs(byMats) do
+            check(alt.mats >= 0 and math.abs(alt.mats - alt.crafts * alt.c.mat) < 1e-6, "materials figure wrong")
+            check(math.abs(alt.matsPerPoint - (alt.mats + alt.acq) / alt.points) < 1e-6, "materials per point wrong")
+            if alt.full and not alt.lowChance then
+                if lastMats then
+                    check(alt.matsPerPoint >= lastMats.matsPerPoint - 1e-6, "options not sorted by materials at " .. st.from)
+                end
+                lastMats = alt
+            end
         end
         check(current ~= nil, "route's own choice missing from the options for " .. st.from)
         if current then

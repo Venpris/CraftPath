@@ -666,6 +666,7 @@ function Planner.Build(skillLine, from, to, opts)
                 type = "craft", r = c.r, c = c, from = seg.from, to = seg.to,
                 crafts = seg.crafts, cost = seg.cost, pFirst = seg.pFirst, pLast = seg.pLast,
                 inv = seg.inv, pinned = seg.pinned,
+                mats = seg.crafts * c.mat, -- what the materials cost if nothing made here sells
             }
         end
     end
@@ -692,10 +693,12 @@ end
 ---   from, to        the part of the range it can cover; full = covers all of it
 ---   crafts, cost    expected crafts and net cost of crafting over that part
 ---   acq, how        one-time cost of a recipe the route does not already use (0 if none)
----   perPoint        (cost + acq) per skill point, the ranking value
+---   perPoint        (cost + acq) per skill point, the default ranking value
+---   mats            plain material cost of those crafts, as if nothing made sells
+---   matsPerPoint    (mats + acq) per skill point, the ranking value when rankBy == "mats"
 ---   lowChance       dips below the preferred skill-up chance somewhere in the range
 ---   current         the route's own choice
-function Planner.Alternatives(plan, step)
+function Planner.Alternatives(plan, step, rankBy)
     local list = {}
     if not plan or not plan.cands or not step or step.type ~= "craft" then return list end
     local ctx, from, to = plan.ctx, step.from, step.to
@@ -726,14 +729,16 @@ function Planner.Alternatives(plan, step)
                     points = points, crafts = crafts, cost = cost, pFirst = pFirst, pLast = pLast,
                     acq = acq, how = c.how, estimate = c.estimate, lowChance = lowChance,
                     perPoint = (cost + acq) / points, current = c == step.c,
+                    mats = crafts * c.mat, matsPerPoint = (crafts * c.mat + acq) / points,
                 }
             end
         end
     end
+    local key = rankBy == "mats" and "matsPerPoint" or "perPoint"
     table.sort(list, function(a, b)
         if a.full ~= b.full then return a.full end
         if a.lowChance ~= b.lowChance then return not a.lowChance end
-        if a.perPoint ~= b.perPoint then return a.perPoint < b.perPoint end
+        if a[key] ~= b[key] then return a[key] < b[key] end
         return a.r.spell < b.r.spell
     end)
     return list

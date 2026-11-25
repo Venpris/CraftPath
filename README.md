@@ -31,6 +31,11 @@ the same way the route ranks them: lowest expected net cost per skill point firs
 the price of a recipe you would still have to buy. Recipes that only cover part of the range
 are listed after the ones that cover all of it, and ones with a poor skill-up chance last.
 
+Each option also shows what its **materials** cost on their own, as if nothing you make
+sells. Click the "Ranked by..." line at the top of the list to rank by that instead, which is
+the list to use when an item has no buyers on the auction house. To plan the whole route that
+way, set the sell mode to **Ignore sales: cheapest to craft**.
+
 Click an option to use it for that range. The route is rebuilt around your pick and marks it
 "your pick"; click that row again to hand the choice back. Right-click any recipe to exclude it
 everywhere. **Reset my choices** undoes all picks and exclusions. Shift-click a craft row to

@@ -3,7 +3,7 @@
 local ADDON, ns = ...
 
 ns.name = ADDON
-ns.version = "1.0.0"
+ns.version = "1.1.0"
 
 -- Filled by Data\*.lua
 ns.Data = {
@@ -22,4 +22,5 @@ ns.defaults = {
     srcQuest = false,    -- may use recipes that come from quests
     useDisenchant = false,
     followSkill = true,  -- keep the "from" skill in sync with the character
+    optionRank = "net",  -- how the options for a skill range are ranked: "net" or "mats"
 }

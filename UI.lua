@@ -28,7 +28,7 @@ local frame, widgets
 local SELL_MODES = {
     { value = "best", text = "Sell crafts: AH or vendor" },
     { value = "vendor", text = "Sell crafts: vendor only" },
-    { value = "none", text = "Crafts are worth nothing" },
+    { value = "none", text = "Ignore sales: cheapest to craft" },
 }
 
 local SOURCE_TEXT = {
@@ -53,10 +53,11 @@ local LAYOUTS = {
     options = {
         icon = 86,
         { 8, 74, "LEFT", "Covers" },
-        { 108, 400, "LEFT", "Option - click one to use it for this range" },
-        { 514, 92, "RIGHT", "Skill-up chance" },
-        { 612, 116, "RIGHT", "Net cost" },
-        { 734, 116, "RIGHT", "Per point" },
+        { 108, 300, "LEFT", "Option - click one to use it" },
+        { 414, 86, "RIGHT", "Skill-up chance" },
+        { 506, 108, "RIGHT", "Materials" },
+        { 620, 108, "RIGHT", "Net cost" },
+        { 734, 116, "RIGHT", "Net per point" },
     },
     mats = {
         icon = 8,
@@ -340,13 +341,23 @@ local function buildOptionRows(plan, step, rows)
             "", "", "",
         },
     }
+    local byMats = opts().optionRank == "mats"
+    rows[#rows + 1] = {
+        kind = "rank", icon = 134400,
+        cols = {
+            "",
+            byMats and "|cff66ccffRanked by material cost only|r  |cffa0a0a0click to rank by net cost|r"
+                or "|cff66ccffRanked by net cost after selling|r  |cffa0a0a0click to rank by material cost only|r",
+            "", "", "", "",
+        },
+    }
     if step.pinned then
         rows[#rows + 1] = {
             kind = "unpin", icon = 134400, step = step,
-            cols = { "", "|cffffd100Let CraftPath choose for this range again|r", "", "", "" },
+            cols = { "", "|cffffd100Let CraftPath choose for this range again|r", "", "", "", "" },
         }
     end
-    for index, alt in ipairs(Planner.Alternatives(plan, step)) do
+    for index, alt in ipairs(Planner.Alternatives(plan, step, byMats and "mats" or "net")) do
         local tags = ""
         if alt.current then tags = tags .. "  |cff40e040(current)|r" end
         if alt.acq > 0 then
@@ -359,13 +370,17 @@ local function buildOptionRows(plan, step, rows)
         local total = alt.cost + alt.acq
         rows[#rows + 1] = {
             kind = "option", alt = alt, icon = DB.RecipeIcon(alt.r),
-            step = { type = "craft", r = alt.r, c = alt.c, how = alt.how, acq = alt.acq, option = true },
+            step = {
+                type = "craft", r = alt.r, c = alt.c, how = alt.how, acq = alt.acq, option = true,
+                mats = alt.mats, crafts = alt.crafts,
+            },
             cols = {
                 covers,
                 index .. ".  |cffffffff~" .. count(alt.crafts) .. "x|r " .. DB.RecipeName(alt.r) .. tags,
                 alt.pFirst == alt.pLast and pct(alt.pFirst) or (pct(alt.pFirst) .. " > " .. pct(alt.pLast)),
+                U.Money(alt.mats),
                 U.NetMoney(total),
-                U.NetMoney(alt.perPoint),
+                byMats and U.Money(alt.matsPerPoint) or U.NetMoney(alt.perPoint),
             },
         }
     end
@@ -506,6 +521,9 @@ local function showRecipeTooltip(row, step)
                 U.Money(c.prices[i] * reagent[2]) .. " |cffa0a0a0" .. label .. "|r", 1, 1, 1, 1, 1, 1)
         end
         tip:AddDoubleLine("Cost per craft", U.Money(c.mat), 0.7, 0.7, 0.7, 1, 1, 1)
+        if step.mats and step.crafts then
+            tip:AddDoubleLine("Materials for ~" .. count(step.crafts) .. " crafts", U.Money(step.mats), 0.7, 0.7, 0.7, 1, 1, 1)
+        end
         if r.item then
             local made = c.yield == math.floor(c.yield) and tostring(c.yield) or string.format("%.1f", c.yield)
             tip:AddLine(" ")
@@ -598,6 +616,12 @@ local function rowClick(row, mouseButton)
         UI.Render()
         return
     end
+    if data.kind == "rank" then
+        opts().optionRank = opts().optionRank == "mats" and "net" or "mats"
+        state.offset = 0
+        UI.Render()
+        return
+    end
     if data.kind == "unpin" then
         Planner.ClearPins(opts(), state.skillLine, data.step.from, data.step.to)
         UI.Recalculate()
@@ -648,7 +672,7 @@ local function renderRows()
             row.icon:SetPoint("LEFT", row, "LEFT", layout.icon, 0)
             row.icon:SetTexture(data.icon or 134400)
             row.icon:SetShown(data.kind ~= "note" and data.kind ~= "gap" and data.kind ~= "back"
-                and data.kind ~= "unpin")
+                and data.kind ~= "unpin" and data.kind ~= "rank")
             for col = 1, #row.cols do
                 local fs = row.cols[col]
                 local spec = layout[col]
@@ -686,7 +710,9 @@ local function renderHeader()
             fs:SetPoint("LEFT", widgets.header, "LEFT", spec[1], 0)
             fs:SetWidth(spec[2])
             fs:SetJustifyH(spec[3])
-            fs:SetText(spec[4])
+            local text = spec[4]
+            if col == 6 and showingOptions() and opts().optionRank == "mats" then text = "Materials per point" end
+            fs:SetText(text)
             fs:Show()
         else
             fs:Hide()
@@ -949,6 +975,10 @@ local function build()
         end
     end)
     widgets.cap:SetPoint("LEFT", capLabel, "RIGHT", 10, 0)
+    setTooltip(widgets.sell, "What crafted items are worth",
+        "AH or vendor: the auction price after the 5% cut, or the vendor price if higher.\n"
+        .. "Vendor only: as if nothing sells on the auction house.\n"
+        .. "Ignore sales: plan purely by what the materials cost, as if the crafts are thrown away.")
     setTooltip(widgets.cap, "Max AH sales per item",
         "How many of the same crafted item you expect to actually sell on the auction house. "
         .. "Anything beyond that is valued at vendor price. 0 means no limit.")

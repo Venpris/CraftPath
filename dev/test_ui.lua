@@ -127,6 +127,38 @@ for i = 1, math.min(4, #UI.state.display) do
     local c = UI.state.display[i].cols
     print("    " .. strip(table.concat({ c[1] or "", c[2] or "", c[3] or "", c[4] or "", c[5] or "" }, " | ")))
 end
+-- the ranking can be switched to plain material cost and back
+local function fullOptionOrder()
+    local order = {}
+    for _, row in ipairs(UI.state.display) do
+        if row.kind == "option" and row.alt.full and not row.alt.lowChance then order[#order + 1] = row.alt end
+    end
+    return order
+end
+check(CraftPathDB.opts.optionRank == "net", "options start ranked by net cost")
+local rankRow = visible("rank")[1]
+check(rankRow ~= nil, "options view has a ranking switch")
+if rankRow then
+    rankRow.__scripts.OnClick(rankRow, "LeftButton")
+    check(CraftPathDB.opts.optionRank == "mats", "ranking switched to materials")
+    check(UI.state.optionsFor == clickedStep, "switching the ranking stays on the options")
+    local order = fullOptionOrder()
+    for i = 2, #order do
+        check(order[i].matsPerPoint >= order[i - 1].matsPerPoint - 1e-6, "options not ranked by materials")
+    end
+    for i = 1, math.min(4, #UI.state.display) do
+        local c = UI.state.display[i].cols
+        print("    " .. strip(table.concat({ c[1] or "", c[2] or "", c[3] or "", c[4] or "", c[5] or "", c[6] or "" }, " | ")))
+    end
+    rankRow = visible("rank")[1]
+    rankRow.__scripts.OnClick(rankRow, "LeftButton")
+    check(CraftPathDB.opts.optionRank == "net", "ranking switched back to net cost")
+    order = fullOptionOrder()
+    for i = 2, #order do
+        check(order[i].perPoint >= order[i - 1].perPoint - 1e-6, "options not ranked by net cost")
+    end
+end
+
 -- back returns to the route without changing anything
 local back = visible("back")[1]
 back.__scripts.OnClick(back, "LeftButton")
