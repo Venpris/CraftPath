@@ -178,6 +178,64 @@ local function acquisition(ctx, r)
     return best, how, estimate
 end
 
+--- Why `acquisition` found no way to get a recipe, in words the player can act on.
+local function whyUnavailable(ctx, r)
+    local opts, src = ctx.opts, r.src
+    if r.side and ctx.side and r.side ~= ctx.side then return "other faction only" end
+    local reasons = {}
+    if src:find("T", 1, true) and not opts.srcTrainer then
+        reasons[#reasons + 1] = "trainer recipes are switched off"
+    end
+    if src:find("V", 1, true) then
+        local hasVendor = (not r.vendorsRaw or r.vendorsRaw == "") or #DB.Vendors(r) > 0
+        if not r.teach then
+            reasons[#reasons + 1] = "vendor recipe with no known recipe item"
+        elseif not hasVendor then
+            reasons[#reasons + 1] = "sold only to the other faction"
+        else
+            if r.favor and not opts.srcFavor then
+                reasons[#reasons + 1] = "Merchant's Favor recipes are switched off"
+            elseif not r.favor and not opts.srcVendor then
+                reasons[#reasons + 1] = "vendor recipes are switched off"
+            end
+            if not DB.ReputationMet(r) then
+                reasons[#reasons + 1] = "needs " .. (DB.ReputationText(r) or "reputation")
+            end
+        end
+    end
+    if r.teach and not r.bound then
+        if not opts.srcAH then
+            reasons[#reasons + 1] = "auction house recipes are switched off"
+        elseif not P.AH(r.teach) then
+            reasons[#reasons + 1] = "recipe not seen on the auction house"
+        end
+    end
+    if src:find("Q", 1, true) and not opts.srcQuest then
+        reasons[#reasons + 1] = "quest recipes are switched off"
+    end
+    if #reasons == 0 then
+        if src:find("D", 1, true) then
+            reasons[1] = r.bound and "drop only, binds when picked up" or "drop only"
+        else
+            reasons[1] = "no known way to get the recipe"
+        end
+    end
+    return table.concat(reasons, "; ")
+end
+
+--- What the recipe would cost to get if nothing were switched off (nil when unknown).
+local function potentialAcquisition(r)
+    if DB.IsKnown(r.spell) or r.src:find("S", 1, true) then return 0 end
+    local best
+    local function offer(cost)
+        if cost and (not best or cost < best) then best = cost end
+    end
+    if r.src:find("T", 1, true) then offer(r.trainCost or 0) end
+    if r.src:find("V", 1, true) and r.teach then offer((P.RecipeVendorPrice(r.teach, r.learn))) end
+    if r.teach and not r.bound then offer(P.AH(r.teach)) end
+    return best
+end
+
 --- Builds a priced candidate for a recipe, or nil plus the reagent that has no price.
 local function prepare(ctx, r)
     local c = { r = r, prices = {}, srcs = {}, vias = {} }
@@ -417,6 +475,7 @@ function Planner.Build(skillLine, from, to, opts)
     local plan = {
         skillLine = skillLine, from = from, to = to,
         steps = {}, shopping = {}, sell = {}, skipped = {},
+        hidden = {}, -- recipes in range that are left out: { r =, reason =, excluded =, cooldown = }
         totals = { mats = 0, sales = 0, recipes = 0, ranks = 0, net = 0 },
         stale = 0, estimates = 0, gapPoints = 0, cooldownSkipped = 0,
     }
@@ -431,13 +490,18 @@ function Planner.Build(skillLine, from, to, opts)
     -- 1. price every recipe that could give a point in range
     local cands = {}
     for _, r in ipairs(prof.list) do
-        if r.grey > from and r.learn < to and r.grey > r.learn and #r.reagents > 0 and not exclude[r.spell] then
-            local acq, how, estimate
-            if DB.HasCooldown(r) then
+        if r.grey > from and r.learn < to and r.grey > r.learn and #r.reagents > 0 then
+            local acq, how, estimate, reason
+            local isCooldown = false
+            if exclude[r.spell] then
+                reason = "excluded by you"
+            elseif DB.HasCooldown(r) then
                 -- one craft every few days is no way to level
                 plan.cooldownSkipped = plan.cooldownSkipped + 1
+                reason, isCooldown = "has a cooldown", true
             else
                 acq, how, estimate = acquisition(ctx, r)
+                if not acq then reason = whyUnavailable(ctx, r) end
             end
             if acq then
                 local c, missing = prepare(ctx, r)
@@ -451,7 +515,14 @@ function Planner.Build(skillLine, from, to, opts)
                     cands[#cands + 1] = c
                 else
                     plan.skipped[#plan.skipped + 1] = { r = r, missing = missing }
+                    reason = "no price for " .. U.ItemName(missing)
                 end
+            end
+            if reason then
+                plan.hidden[#plan.hidden + 1] = {
+                    r = r, reason = reason, excluded = exclude[r.spell] and true or nil,
+                    cooldown = isCooldown or nil,
+                }
             end
         end
     end
@@ -739,6 +810,59 @@ function Planner.Alternatives(plan, step, rankBy)
         if a.full ~= b.full then return a.full end
         if a.lowChance ~= b.lowChance then return not a.lowChance end
         if a[key] ~= b[key] then return a[key] < b[key] end
+        return a.r.spell < b.r.spell
+    end)
+    return list
+end
+
+--- Recipes that could give points in a craft step's range but are left out, each with the
+--- reason. Where the materials can be priced the entry also says what it would cost
+--- (crafts, cost, mats, acq when the recipe's price is known, perPoint, matsPerPoint), so
+--- the player can judge whether lifting the restriction is worth it.
+function Planner.Hidden(plan, step, rankBy)
+    local list = {}
+    if not plan or not plan.hidden or not step or step.type ~= "craft" then return list end
+    local ctx, from, to = plan.ctx, step.from, step.to
+    for _, h in ipairs(plan.hidden) do
+        local r = h.r
+        if r.learn < to and r.grey > from then
+            local first, last
+            for s = from, to - 1 do
+                if Planner.Chance(r, s) >= MIN_P then
+                    first, last = first or s, s
+                end
+            end
+            if first then
+                local entry = {
+                    r = r, reason = h.reason, excluded = h.excluded, from = first, to = last + 1,
+                    full = first == from and last == to - 1,
+                }
+                local c = not h.cooldown and prepare(ctx, r) or nil
+                if c then
+                    local inv = copyInventory(step.inv or {})
+                    local cost, crafts, points = 0, 0, 0
+                    for s = first, last do
+                        local n = 1 / Planner.Chance(r, s)
+                        cost = cost + marginal(c, n, inv, ctx.cap)
+                        apply(c, n, inv, ctx.cap)
+                        crafts, points = crafts + n, points + 1
+                    end
+                    local acq = potentialAcquisition(r)
+                    entry.c, entry.crafts, entry.points = c, crafts, points
+                    entry.cost, entry.mats, entry.acq = cost, crafts * c.mat, acq
+                    entry.perPoint = (cost + (acq or 0)) / points
+                    entry.matsPerPoint = (crafts * c.mat + (acq or 0)) / points
+                end
+                list[#list + 1] = entry
+            end
+        end
+    end
+    local key = rankBy == "mats" and "matsPerPoint" or "perPoint"
+    table.sort(list, function(a, b)
+        local av, bv = a[key], b[key]
+        if (av ~= nil) ~= (bv ~= nil) then return av ~= nil end
+        if av and av ~= bv then return av < bv end
+        if a.r.learn ~= b.r.learn then return a.r.learn < b.r.learn end
         return a.r.spell < b.r.spell
     end)
     return list

@@ -333,7 +333,7 @@ end
 --- Every recipe that could cover the clicked stretch, ranked the way the route ranks them.
 local function buildOptionRows(plan, step, rows)
     rows[#rows + 1] = {
-        kind = "back", icon = 134400,
+        kind = "back", icon = 134400, wide = true,
         cols = {
             "",
             "|cff66ccff< Back to the route|r   |cffa0a0a0Options for skill " .. step.from .. " - " .. step.to
@@ -343,7 +343,7 @@ local function buildOptionRows(plan, step, rows)
     }
     local byMats = opts().optionRank == "mats"
     rows[#rows + 1] = {
-        kind = "rank", icon = 134400,
+        kind = "rank", icon = 134400, wide = true,
         cols = {
             "",
             byMats and "|cff66ccffRanked by material cost only|r  |cffa0a0a0click to rank by net cost|r"
@@ -353,7 +353,7 @@ local function buildOptionRows(plan, step, rows)
     }
     if step.pinned then
         rows[#rows + 1] = {
-            kind = "unpin", icon = 134400, step = step,
+            kind = "unpin", icon = 134400, step = step, wide = true,
             cols = { "", "|cffffd100Let CraftPath choose for this range again|r", "", "", "", "" },
         }
     end
@@ -383,6 +383,26 @@ local function buildOptionRows(plan, step, rows)
                 byMats and U.Money(alt.matsPerPoint) or U.NetMoney(alt.perPoint),
             },
         }
+    end
+
+    -- recipes that would fit this range but are left out, and why
+    local hidden = Planner.Hidden(plan, step, byMats and "mats" or "net")
+    if #hidden > 0 then
+        rows[#rows + 1] = {
+            kind = "note", icon = 134400, wide = true,
+            cols = { "", "|cffa0a0a0Not available right now (" .. #hidden .. ") - hover a line for how to get it|r" },
+        }
+        for _, h in ipairs(hidden) do
+            local text = "|cffb0b0b0" .. DB.RecipeName(h.r) .. "|r  |cffff9040" .. h.reason .. "|r"
+            if h.perPoint then
+                local figure = byMats and U.Money(h.matsPerPoint) or U.NetMoney(h.perPoint)
+                text = text .. "  |cffa0a0a0would be about|r " .. figure .. " |cffa0a0a0per point|r"
+            end
+            rows[#rows + 1] = {
+                kind = "hidden", hidden = h, icon = DB.RecipeIcon(h.r), wide = true,
+                cols = { "|cff808080" .. h.from .. " - " .. h.to .. "|r", text },
+            }
+        end
     end
 end
 
@@ -562,6 +582,33 @@ local function showRecipeTooltip(row, step)
     tip:Show()
 end
 
+local function showHiddenTooltip(row, h)
+    local r, tip = h.r, GameTooltip
+    tip:SetOwner(row, "ANCHOR_RIGHT")
+    tip:AddLine(DB.RecipeName(r), 1, 0.82, 0)
+    tip:AddLine("Not available: " .. h.reason, 1, 0.56, 0.25, true)
+    if h.c then
+        tip:AddLine(" ")
+        tip:AddLine("If it were available, for skill " .. h.from .. " - " .. h.to, 1, 1, 1)
+        tip:AddDoubleLine("  Materials for ~" .. count(h.crafts) .. " crafts", U.Money(h.mats), 0.7, 0.7, 0.7, 1, 1, 1)
+        tip:AddDoubleLine("  Net cost after selling", U.NetMoney(h.cost), 0.7, 0.7, 0.7, 1, 1, 1)
+        if h.acq and h.acq > 0 then
+            tip:AddDoubleLine("  Recipe", U.Money(h.acq), 0.7, 0.7, 0.7, 1, 1, 1)
+        elseif not h.acq then
+            tip:AddLine("  The recipe's own price is not known.", 0.6, 0.6, 0.6)
+        end
+        tip:AddDoubleLine("  Per skill point", U.NetMoney(h.perPoint), 0.7, 0.7, 0.7, 1, 1, 1)
+    end
+    tip:AddLine(" ")
+    tip:AddLine("Where to get it", 1, 1, 1)
+    addSourceLines(r)
+    if h.excluded then
+        tip:AddLine(" ")
+        tip:AddLine("Click: stop excluding this recipe.", 0.4, 0.8, 1)
+    end
+    tip:Show()
+end
+
 local function showItemTooltip(row, itemID, extra)
     local tip = GameTooltip
     tip:SetOwner(row, "ANCHOR_RIGHT")
@@ -579,7 +626,9 @@ end
 local function rowEnter(row)
     local data = row.data
     if not data then return end
-    if data.kind == "craft" or data.kind == "learn" or data.kind == "inter" or data.kind == "option" then
+    if data.kind == "hidden" then
+        showHiddenTooltip(row, data.hidden)
+    elseif data.kind == "craft" or data.kind == "learn" or data.kind == "inter" or data.kind == "option" then
         showRecipeTooltip(row, data.step)
     elseif data.kind == "mat" then
         local entry = data.entry
@@ -625,6 +674,15 @@ local function rowClick(row, mouseButton)
     if data.kind == "unpin" then
         Planner.ClearPins(opts(), state.skillLine, data.step.from, data.step.to)
         UI.Recalculate()
+        return
+    end
+    if data.kind == "hidden" then
+        local h = data.hidden
+        if h.excluded then
+            opts().exclude[h.r.spell] = nil
+            U.Print("No longer excluding " .. DB.RecipeName(h.r) .. ".")
+            UI.Recalculate()
+        end
         return
     end
     if not data.step or not data.step.r then return end
@@ -676,10 +734,10 @@ local function renderRows()
             for col = 1, #row.cols do
                 local fs = row.cols[col]
                 local spec = layout[col]
-                if spec then
+                if spec and not (data.wide and col > 2) then
                     fs:ClearAllPoints()
                     fs:SetPoint("LEFT", row, "LEFT", spec[1], 0)
-                    fs:SetWidth(spec[2])
+                    fs:SetWidth((data.wide and col == 2) and (850 - spec[1]) or spec[2])
                     fs:SetJustifyH(spec[3])
                     fs:SetText(data.cols[col] or "")
                     fs:Show()

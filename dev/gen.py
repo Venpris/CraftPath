@@ -35,6 +35,16 @@ VENDOR_VERIFIED = {
     8343: 2000, 14341: 5000, 10290: 2500, 10647: 2000, 10648: 500, 11291: 4736, 17034: 200,
     17035: 400, 8766: 4000,
 }
+# Wowhead lists what one purchase costs, and these are sold five at a time, so the figures
+# above are per stack of five. Per-unit prices, confirmed in game for all but Imbued Vial and
+# Red-speckled Mushroom (same vendors, same stack size in Classic):
+PER_UNIT = {
+    3371: 4, 3372: 40, 8925: 500, 18256: 6000,                  # vials
+    159: 5, 1179: 25, 1205: 100, 1708: 200, 1645: 400, 8766: 800,  # drinks
+    2678: 2, 4536: 5, 4605: 25,                                 # Mild Spices, apple, mushroom
+}
+VENDOR_VERIFIED.update(PER_UNIT)
+
 # New Forever reagents each sold by a single vendor at a premium; a price ceiling, not the
 # usual way to get them.
 VENDOR_SINGLE = {

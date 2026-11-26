@@ -343,6 +343,108 @@ if pickStep then
 end
 stub.ah[14342] = nil
 
+print("== recipes that are left out, and why")
+local function hiddenEntry(p, spell)
+    for _, h in ipairs(p.hidden) do
+        if h.r.spell == spell then return h end
+    end
+end
+local function isCandidate(p, spell)
+    for _, c in ipairs(p.cands) do
+        if c.r.spell == spell then return true end
+    end
+    return false
+end
+local function withOpts(change)
+    local o = {}
+    for k, v in pairs(opts) do o[k] = v end
+    o.exclude, o.pins = {}, {}
+    if change then change(o) end
+    return o
+end
+-- Runecloth Reagent Bag (1257465) is a Merchant's Favor recipe that also needs Friendly standing
+stub.standing = 4
+local leftOut = Planner.Build(197, 215, 260, withOpts())
+local bagEntry = hiddenEntry(leftOut, 1257465)
+check(bagEntry ~= nil and not isCandidate(leftOut, 1257465), "favor recipe should be left out by default")
+if bagEntry then
+    check(bagEntry.reason:find("Merchant's Favor recipes are switched off", 1, true) ~= nil, "reason names the switch: " .. bagEntry.reason)
+    check(bagEntry.reason:find("needs ", 1, true) ~= nil, "reason names the reputation: " .. bagEntry.reason)
+    print("  Runecloth Reagent Bag: " .. bagEntry.reason)
+end
+-- nothing in range goes missing: every recipe is either usable or listed with a reason
+local inRange = 0
+for _, rr3 in ipairs(DB.Get(197).list) do
+    if rr3.grey > 215 and rr3.learn < 260 and rr3.grey > rr3.learn and #rr3.reagents > 0 then inRange = inRange + 1 end
+end
+check(leftOut.candidates + #leftOut.hidden == inRange,
+    string.format("%d usable + %d left out ~= %d recipes in range", leftOut.candidates, #leftOut.hidden, inRange))
+for _, h in ipairs(leftOut.hidden) do
+    check(type(h.reason) == "string" and h.reason ~= "", "left-out recipe " .. h.r.spell .. " has no reason")
+end
+-- switch on, still not Friendly: only the reputation is in the way
+local notFriendly = Planner.Build(197, 215, 260, withOpts(function(o) o.srcFavor = true end))
+bagEntry = hiddenEntry(notFriendly, 1257465)
+check(bagEntry ~= nil and bagEntry.reason:find("needs ", 1, true) ~= nil
+    and bagEntry.reason:find("switched off", 1, true) == nil, "reputation alone: " .. tostring(bagEntry and bagEntry.reason))
+-- Friendly: it becomes a normal option
+stub.standing = 5
+local friendly = Planner.Build(197, 215, 260, withOpts(function(o) o.srcFavor = true end))
+check(hiddenEntry(friendly, 1257465) == nil and isCandidate(friendly, 1257465), "favor recipe usable once Friendly")
+stub.standing = nil
+-- the other reasons
+local late = Planner.Build(197, 240, 300, withOpts(function(o) o.exclude[18402] = true end))
+local moonEntry = hiddenEntry(late, 18560)
+check(moonEntry ~= nil and moonEntry.reason == "has a cooldown" and moonEntry.cooldown == true, "cooldown reason")
+local excludedEntry = hiddenEntry(late, 18402)
+check(excludedEntry ~= nil and excludedEntry.reason == "excluded by you" and excludedEntry.excluded == true, "excluded reason")
+-- a recipe you could get, but with a material nobody sells, says which material
+check(#late.skipped > 0, "expected some recipes with an unpriced material")
+for _, skippedRecipe in ipairs(late.skipped) do
+    local entry = hiddenEntry(late, skippedRecipe.r.spell)
+    check(entry ~= nil and entry.reason:find("no price for ", 1, true) == 1,
+        "missing price reason for " .. skippedRecipe.r.spell .. ": " .. tostring(entry and entry.reason))
+end
+-- Mooncloth Leggings (18440) is a drop whose recipe is not on the auction house
+local leggingsEntry = hiddenEntry(late, 18440)
+check(leggingsEntry ~= nil and leggingsEntry.reason:find("not seen on the auction house", 1, true) ~= nil,
+    "drop recipe reason: " .. tostring(leggingsEntry and leggingsEntry.reason))
+local offEntry
+for _, h in ipairs(Planner.Build(197, 215, 260, withOpts(function(o) o.srcVendor = false; o.srcAH = false end)).hidden) do
+    if h.reason:find("vendor recipes are switched off", 1, true) then offEntry = h end
+end
+check(offEntry ~= nil, "switched-off vendor recipes say so")
+
+-- for one stretch: what is left out, priced where possible, cheapest first
+stub.standing = 4
+local stretchPlan = Planner.Build(197, 215, 260, withOpts())
+local stretch
+for _, st in ipairs(stretchPlan.steps) do
+    if st.type == "craft" then stretch = st break end
+end
+local out = Planner.Hidden(stretchPlan, stretch, "net")
+check(#out > 0, "nothing listed as left out for " .. stretch.from .. "-" .. stretch.to)
+local sawUnpriced, lastPriced, sawBag = false, nil, false
+for _, h in ipairs(out) do
+    check(h.from >= stretch.from and h.to <= stretch.to and h.to > h.from, "left-out recipe outside the stretch")
+    if h.perPoint then
+        check(not sawUnpriced, "a priced left-out recipe is listed after an unpriced one")
+        check(h.crafts > 0 and h.points == h.to - h.from and h.perPoint == h.perPoint, "left-out figures")
+        if lastPriced then check(h.perPoint >= lastPriced - 1e-6, "left-out recipes not cheapest first") end
+        lastPriced = h.perPoint
+    else
+        sawUnpriced = true
+    end
+    if h.r.spell == 1257465 then
+        sawBag = true
+        check(h.perPoint ~= nil and h.acq == 5375, "bag priced with its recipe cost: " .. tostring(h.acq))
+    end
+end
+check(sawBag, "Runecloth Reagent Bag listed for the stretch it fits")
+check(#Planner.Hidden(stretchPlan, stretch, "mats") == #out, "ranking changes the list length")
+stub.standing = nil
+print("  " .. #stretchPlan.hidden .. " left out for 215-260, " .. #out .. " of them fit skill " .. stretch.from .. "-" .. stretch.to)
+
 print("== no Auctionator")
 local saved = Auctionator
 Auctionator = nil

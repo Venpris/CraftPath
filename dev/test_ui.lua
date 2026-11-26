@@ -225,6 +225,40 @@ for _, st in ipairs(UI.state.plan.steps) do
 end
 print("  net before " .. strip(U.Money(before)) .. " after " .. strip(U.Money(UI.state.plan.totals.net)))
 
+print("== left-out recipes in the options view")
+-- the recipe just excluded is listed under the options, with its reason, and can be brought back
+local firstCraft = visible("craft")[1]
+firstCraft.__scripts.OnClick(firstCraft, "LeftButton")
+local hiddenIndex, hiddenCount = nil, 0
+for index, row in ipairs(UI.state.display) do
+    if row.kind == "hidden" then
+        hiddenCount = hiddenCount + 1
+        check(row.wide == true and row.cols[2]:find(row.hidden.reason, 1, true) ~= nil, "left-out row shows its reason")
+        if row.hidden.r.spell == excludedSpell then hiddenIndex = index end
+    end
+end
+check(hiddenCount > 0, "options view lists left-out recipes")
+check(hiddenIndex ~= nil, "the excluded recipe is listed as left out")
+print("  left-out recipes listed: " .. hiddenCount)
+if hiddenIndex then
+    print("    " .. strip(UI.state.display[hiddenIndex].cols[1] .. " | " .. UI.state.display[hiddenIndex].cols[2]))
+    -- scroll it into view, hover it, then click to stop excluding it
+    UI.state.offset = hiddenIndex - 1
+    UI.Render()
+    local target2
+    for _, f in ipairs(visible("hidden")) do
+        f.__scripts.OnEnter(f)
+        f.__scripts.OnLeave(f)
+        if f.data.hidden.r.spell == excludedSpell then target2 = f end
+    end
+    check(target2 ~= nil, "excluded recipe row is on screen")
+    if target2 then
+        target2.__scripts.OnClick(target2, "LeftButton")
+        check(CraftPathDB.opts.exclude[excludedSpell] == nil, "clicking it stops excluding it")
+    end
+end
+resetChoices()
+
 print("== Auctionator shopping list")
 local ok, result = P.CreateShoppingList("CraftPath: test", { { name = "Linen Cloth", qty = 40 } })
 check(ok and stub.shoppingList and stub.shoppingList.name == "CraftPath: test" and #stub.shoppingList.terms == 1, "shopping list created")

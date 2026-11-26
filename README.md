@@ -36,6 +36,13 @@ sells. Click the "Ranked by..." line at the top of the list to rank by that inst
 the list to use when an item has no buyers on the auction house. To plan the whole route that
 way, set the sell mode to **Ignore sales: cheapest to craft**.
 
+Under the options the list continues with **recipes that would fit the range but are not
+available**, each with the reason: a recipe source you have switched off, a reputation you
+have not reached, a material with no price, a cooldown, or one you excluded. Where it can be
+worked out, the line also says what the recipe would cost per point, so you can tell whether
+it is worth unlocking. Hover a line for where the recipe comes from; click one you excluded to
+bring it back.
+
 Click an option to use it for that range. The route is rebuilt around your pick and marks it
 "your pick"; click that row again to hand the choice back. Right-click any recipe to exclude it
 everywhere. **Reset my choices** undoes all picks and exclusions. Shift-click a craft row to
