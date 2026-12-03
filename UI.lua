@@ -20,6 +20,7 @@ local state = {
     display = {},
     offset = 0,
     optionsFor = nil, -- the craft step whose alternatives are being shown, if any
+    routeOffset = 0,  -- where the route was scrolled to when the options were opened
 }
 UI.state = state
 
@@ -661,7 +662,7 @@ local function rowClick(row, mouseButton)
     if not data then return end
     if data.kind == "back" then
         state.optionsFor = nil
-        state.offset = 0
+        state.offset = state.routeOffset or 0
         UI.Render()
         return
     end
@@ -673,7 +674,7 @@ local function rowClick(row, mouseButton)
     end
     if data.kind == "unpin" then
         Planner.ClearPins(opts(), state.skillLine, data.step.from, data.step.to)
-        UI.Recalculate()
+        UI.Recalculate(true)
         return
     end
     if data.kind == "hidden" then
@@ -697,13 +698,14 @@ local function rowClick(row, mouseButton)
         local alt = data.alt
         Planner.SetPin(opts(), state.skillLine, alt.from, alt.to, r.spell)
         U.Print("Using " .. DB.RecipeName(r) .. " for skill " .. alt.from .. " - " .. alt.to .. ".")
-        UI.Recalculate()
+        UI.Recalculate(true)
     elseif data.kind == "craft" then
         if IsShiftKeyDown and IsShiftKeyDown() and C_TradeSkillUI and C_TradeSkillUI.OpenRecipe
             and ProfessionsFrame and ProfessionsFrame:IsShown() and DB.IsKnown(r.spell) then
             -- shift-click: show the recipe in the profession window
             pcall(C_TradeSkillUI.OpenRecipe, r.spell)
         else
+            state.routeOffset = state.offset
             state.optionsFor = data.step
             state.offset = 0
             UI.Render()
@@ -839,10 +841,14 @@ end
 local function syncControls()
     local o = opts()
     widgets.profession:SetText(state.skillLine and DB.ProfessionName(state.skillLine) or "Pick a profession")
-    widgets.from:SetText(tostring(state.from))
-    widgets.to:SetText(tostring(state.to))
-    widgets.cap:SetText(tostring(o.ahCap or 0))
-    widgets.minChance:SetText(tostring(o.minChance or 20))
+    -- the route rebuilds on its own, so never overwrite a box the player is typing in
+    local function setBox(box, value)
+        if not (box.HasFocus and box:HasFocus()) then box:SetText(tostring(value)) end
+    end
+    setBox(widgets.from, state.from)
+    setBox(widgets.to, state.to)
+    setBox(widgets.cap, o.ahCap or 0)
+    setBox(widgets.minChance, o.minChance or 20)
     for _, mode in ipairs(SELL_MODES) do
         if mode.value == o.sellMode then widgets.sell:SetText(mode.text) end
     end
@@ -855,7 +861,23 @@ end
 -- Actions
 --------------------------------------------------------------------------------
 
-function UI.Recalculate()
+--- The craft step of a rebuilt plan that covers the same skill points as `old`, a step of
+--- the plan it replaces. Nil once the route has moved past that stretch.
+local function matchingStep(plan, old)
+    if not plan or plan.empty or not old then return nil end
+    local skill = math.max(old.from, plan.from)
+    if skill >= old.to then return nil end
+    for _, step in ipairs(plan.steps) do
+        if step.type == "craft" and step.from <= skill and skill < step.to then return step end
+    end
+    return nil
+end
+
+--- Rebuilds the route. Rebuilds happen on their own (a skill-up, the profession window
+--- updating, the auction house closing), so the view and scroll position are kept: the
+--- options for a skill range stay open on the matching stretch of the new route.
+--- Pass toRoute = true to go back to the route, as after picking an option.
+function UI.Recalculate(toRoute)
     if not frame or not state.skillLine then return end
     local o = opts()
     local ok, plan, err = pcall(Planner.Build, state.skillLine, state.from, state.to, o)
@@ -868,8 +890,12 @@ function UI.Recalculate()
         return
     end
     state.plan = plan
-    state.offset = 0
-    state.optionsFor = nil
+    local viewing = state.optionsFor
+    if viewing then
+        state.optionsFor = (not toRoute) and matchingStep(plan, viewing) or nil
+        -- back on the route: return to where it was scrolled before the options were opened
+        if not state.optionsFor then state.offset = state.routeOffset or 0 end
+    end
     syncControls()
     UI.Render()
     -- item names and vendor values arrive late the first time; redo the numbers once they have
@@ -894,8 +920,10 @@ function UI.SelectProfession(skillLine, keepRange)
         opts().followSkill = true
     end
     if frame then
+        -- a different profession is a different list: start at the top of its route
+        state.optionsFor, state.offset, state.routeOffset = nil, 0, 0
         syncControls()
-        UI.Recalculate()
+        UI.Recalculate(true)
     end
 end
 

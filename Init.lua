@@ -3,7 +3,7 @@
 local ADDON, ns = ...
 
 ns.name = ADDON
-ns.version = "1.1.1"
+ns.version = "1.1.2"
 
 -- Filled by Data\*.lua
 ns.Data = {

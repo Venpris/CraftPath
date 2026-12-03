@@ -76,8 +76,10 @@ local function scanProfession(force)
         local now = GetTime and GetTime() or 0
         if force ~= true and now - lastScanAt < 5 then return end
         lastScanAt = now
-        local ok, skillLine, changed = pcall(DB.ScanOpenProfession)
-        if ok and skillLine and UI.IsShown() and UI.state.skillLine == skillLine then
+        local ok, skillLine, changed, stateChanges = pcall(DB.ScanOpenProfession)
+        -- the profession window updates all the time; only rebuild when the scan learned something
+        if ok and skillLine and ((changed or 0) > 0 or (stateChanges or 0) > 0)
+            and UI.IsShown() and UI.state.skillLine == skillLine then
             UI.Recalculate()
         end
         if ok and changed and changed > 0 and CraftPathDB.opts.verbose then

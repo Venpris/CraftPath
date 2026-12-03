@@ -95,6 +95,8 @@ local function resetChoices()
     CraftPathDB.opts.pins = {}
     for k in pairs(CraftPathDB.opts.exclude) do CraftPathDB.opts.exclude[k] = nil end
     UI.state.tab = "route"
+    -- a rebuild keeps whatever view is open, so go back to the top of the route explicitly
+    UI.state.optionsFor, UI.state.offset, UI.state.routeOffset = nil, 0, 0
     UI.Recalculate()
 end
 local function visible(kind)
@@ -354,6 +356,102 @@ UI.Show(197)
 stub.fire("SKILL_LINES_CHANGED")
 stub.runTimers()
 check(UI.state.from == 47, "from updated after skill change: " .. tostring(UI.state.from))
+
+print("== options view survives automatic refreshes")
+-- Reproduces the "thrown back to the route for no reason" bug: the route rebuilds itself on
+-- game events, and that must not close the options view or lose the scroll position.
+resetChoices()
+stub.skills[197] = { 47, 75 }
+UI.Show(197)
+stub.runTimers()
+-- settle: scans until the profession window has nothing new to report
+stub.fire("TRADE_SKILL_SHOW")
+stub.runTimers()
+stub.fire("TRADE_SKILL_SHOW")
+stub.runTimers()
+local firstRow = visible("craft")[1]
+local openedStep = firstRow.data.step
+check(openedStep.to - openedStep.from >= 2, "first stretch is long enough for this test")
+firstRow.__scripts.OnClick(firstRow, "LeftButton")
+check(UI.state.optionsFor == openedStep, "options opened")
+UI.state.offset = 2
+UI.Render()
+
+-- 1. the profession window updating with nothing new must not rebuild anything
+local planBefore = UI.state.plan
+stub.fire("TRADE_SKILL_SHOW")
+stub.runTimers()
+check(UI.state.plan == planBefore, "a scan that learned nothing rebuilt the route")
+check(UI.state.optionsFor == openedStep and UI.state.offset == 2, "options view disturbed by a profession window update")
+
+-- 2. a real rebuild (auction house closed, prices may have changed) keeps the view and the scroll
+stub.fire("AUCTION_HOUSE_CLOSED")
+stub.runTimers()
+check(UI.state.plan ~= planBefore, "closing the auction house should rebuild the route")
+check(UI.state.optionsFor ~= nil, "thrown back to the route by an automatic rebuild")
+if UI.state.optionsFor then
+    check(UI.state.optionsFor ~= openedStep and UI.state.optionsFor.from == openedStep.from,
+        "options moved to the matching stretch of the new route")
+end
+check(UI.state.offset == 2, "scroll position lost on rebuild: " .. tostring(UI.state.offset))
+check(#visible("option") > 0 and #visible("craft") == 0, "options are still what is on screen")
+
+-- 3. the late item-data retry and a learned recipe do the same
+ns.pendingItems = true
+UI.state.retried = false
+UI.Recalculate()
+stub.runTimers()
+check(UI.state.optionsFor ~= nil, "thrown back to the route by the item-data retry")
+stub.fire("NEW_RECIPE_LEARNED", 424242)
+stub.runTimers()
+check(UI.state.optionsFor ~= nil, "thrown back to the route by learning a recipe")
+
+-- 4. a skill-up inside the stretch keeps the options open, now for the rest of that stretch
+stub.skills[197] = { 48, 75 }
+stub.fire("SKILL_LINES_CHANGED")
+stub.runTimers()
+check(UI.state.from == 48, "skill followed")
+check(UI.state.optionsFor ~= nil and UI.state.optionsFor.from == 48, "options lost after a skill-up")
+
+-- 5. changing a setting while looking at the options stays on the options
+CraftPathDB.opts.srcQuest = not CraftPathDB.opts.srcQuest
+UI.Recalculate()
+check(UI.state.optionsFor ~= nil, "options lost after changing a setting")
+CraftPathDB.opts.srcQuest = not CraftPathDB.opts.srcQuest
+
+-- 6. once the skill has passed the whole stretch there is nothing left to show: back to the route
+local finished = UI.state.optionsFor.to
+stub.skills[197] = { finished, 75 }
+stub.fire("SKILL_LINES_CHANGED")
+stub.runTimers()
+check(UI.state.optionsFor == nil and #visible("craft") > 0, "stays on a stretch that is already done")
+
+-- 7. on the route itself an automatic rebuild keeps the scroll position too
+UI.state.offset = 3
+UI.Render()
+stub.fire("AUCTION_HOUSE_CLOSED")
+stub.runTimers()
+check(UI.state.optionsFor == nil and UI.state.offset == 3, "route scroll position lost on rebuild: " .. tostring(UI.state.offset))
+
+-- 8. going into the options and back returns to where the route was scrolled
+local scrolledRow = visible("craft")[1]
+check(scrolledRow ~= nil, "a craft row is visible while scrolled")
+if scrolledRow then
+    scrolledRow.__scripts.OnClick(scrolledRow, "LeftButton")
+    check(UI.state.optionsFor ~= nil and UI.state.offset == 0, "options open at their top")
+    local backRow = visible("back")[1]
+    backRow.__scripts.OnClick(backRow, "LeftButton")
+    check(UI.state.optionsFor == nil and UI.state.offset == 3, "back did not return to the scrolled route")
+    -- and picking an option does the same
+    scrolledRow = visible("craft")[1]
+    scrolledRow.__scripts.OnClick(scrolledRow, "LeftButton")
+    local anyOption = visible("option")[1]
+    anyOption.__scripts.OnClick(anyOption, "LeftButton")
+    check(UI.state.optionsFor == nil, "picking an option returns to the route")
+    check(UI.state.offset == 3, "picking an option lost the route position: " .. tostring(UI.state.offset))
+end
+resetChoices()
+stub.skills[197] = { 47, 75 }
 
 print("== other commands")
 SlashCmdList.CRAFTPATH("status")

@@ -353,14 +353,17 @@ function DB.ScanOpenProfession()
     local greySeen, greyMatch, greyDiff = 0, 0, {}
     local reagSeen, reagMatch, reagDiff = 0, 0, {}
     local learnedCount, colorFixes = 0, 0
+    local stateChanges = 0 -- recipes whose known or cooldown status differs from last time
 
     for _, r in ipairs(prof.list) do
         local ok, ri = pcall(api.GetRecipeInfo, r.spell)
         if ok and type(ri) == "table" then
             if ri.learned == true then
+                if not known[r.spell] then stateChanges = stateChanges + 1 end
                 known[r.spell] = true
                 learnedCount = learnedCount + 1
             elseif ri.learned == false then
+                if known[r.spell] then stateChanges = stateChanges + 1 end
                 known[r.spell] = nil
             end
 
@@ -412,6 +415,7 @@ function DB.ScanOpenProfession()
             local okCd, remaining, isDayCooldown, _, maxCharges = pcall(api.GetRecipeCooldown, r.spell)
             if okCd and ((type(remaining) == "number" and remaining > 60) or isDayCooldown == true
                 or (type(maxCharges) == "number" and maxCharges > 0)) then
+                if not CraftPathDB.cooldown[r.spell] then stateChanges = stateChanges + 1 end
                 CraftPathDB.cooldown[r.spell] = true
                 noCooldown[r.spell] = nil
             end
@@ -486,7 +490,7 @@ function DB.ScanOpenProfession()
         reagMatch = reagSeen > 0 and reagMatch or (previous and previous.skillLine == skillLine and previous.reagMatch or 0),
     }
     if changed > 0 then DB.Invalidate(skillLine) end
-    return skillLine, changed
+    return skillLine, changed, stateChanges
 end
 
 --- Records what a profession trainer really charges and requires.
